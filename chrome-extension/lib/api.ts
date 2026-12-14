@@ -155,19 +155,22 @@ export class ApiClient {
     return this.request(`/api/issues/${encodeURIComponent(issueKey)}`);
   }
 
-  async compareIssue(issueKey: string): Promise<{
+  /** jiraUrl: current Jira tab URL; picks the session when several Jira sites are captured. */
+  async compareIssue(issueKey: string, jiraUrl?: string): Promise<{
     issue_key: string;
     project_key: string;
     live: { updated?: string; summary?: string };
     stored: { updated?: string; summary?: string; body_format?: string } | null;
   }> {
-    return this.request(`/api/issues/${encodeURIComponent(issueKey)}/compare`);
+    const q = jiraUrl ? `?jira_url=${encodeURIComponent(jiraUrl)}` : '';
+    return this.request(`/api/issues/${encodeURIComponent(issueKey)}/compare${q}`);
   }
 
-  async refreshIssue(issueKey: string): Promise<{ issue_key: string; summary?: string; updated?: string }> {
+  /** jiraUrl: current Jira tab URL; picks the session when several Jira sites are captured. */
+  async refreshIssue(issueKey: string, jiraUrl?: string): Promise<{ issue_key: string; summary?: string; updated?: string }> {
     return this.request(`/api/issues/${encodeURIComponent(issueKey)}/refresh`, {
       method: 'POST',
-      body: JSON.stringify({}),
+      body: JSON.stringify(jiraUrl ? { jira_url: jiraUrl } : {}),
     });
   }
 }

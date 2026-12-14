@@ -3,6 +3,7 @@ package scraper_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -337,5 +338,78 @@ func TestCrawlProject_serverSearch(t *testing.T) {
 	}
 	if stats.Fetched != 1 {
 		t.Fatalf("stats=%+v", stats)
+	}
+}
+
+func TestCrawlIssue_multipleSessions(t *testing.T) {
+	adfDesc := json.RawMessage(`{"version":1,"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Hello"}]}]}`)
+	var issueCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(r.URL.Path, "/comment"):
+			_, _ = w.Write([]byte(`{"startAt":0,"maxResults":100,"total":0,"comments":[]}`))
+		case strings.Contains(r.URL.Path, "/issue/DEMO-1"):
+			issueCalls++
+			writeIssue(w, "10001", "DEMO-1", "First", "2024-06-01T12:00:00.000+0000", adfDesc)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	cfg := &config.Config{
+		Database: config.DatabaseConfig{Driver: "sqlite", Path: filepath.Join(dir, "t.db")},
+		Storage:  config.StorageConfig{BasePath: filepath.Join(dir, "saved")},
+		Session:  config.SessionConfig{EncryptionKey: testKey, FilePath: filepath.Join(dir, "session.enc")},
+	}
+	log := zap.NewNop()
+	if err := datastore.MigrateUp(cfg, "", logging.New("test", log)); err != nil {
+		t.Fatal(err)
+	}
+	db, err := datastore.Open(cfg, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	sessStore := session.NewStore(cfg.Session.FilePath, logging.Sugar{})
+	for _, site := range []string{srv.URL, "https://other-jira.example.com"} {
+		if err := sessStore.Upsert(&session.Session{
+			SiteURL:    site,
+			Cookies:    []session.Cookie{{Name: "JSESSIONID", Value: "x"}},
+			CapturedAt: time.Now(),
+			Flavor:     session.FlavorCloud,
+		}, testKey); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writer := storage.NewWriter(cfg.Storage.BasePath, logging.New("storage", log))
+	s := scraper.New(db, sessStore, testKey, writer, logging.New("scraper", log))
+	ctx := context.Background()
+
+	// Bare key, project unknown: ambiguous — error names the stored hosts.
+	err = s.CrawlIssue(ctx, "DEMO-1")
+	if !errors.Is(err, session.ErrMultipleSessions) {
+		t.Fatalf("bare key err = %v, want ErrMultipleSessions", err)
+	}
+	if !strings.Contains(err.Error(), "other-jira.example.com") {
+		t.Fatalf("error should list hosts: %v", err)
+	}
+
+	// Explicit Jira URL picks the session.
+	if err := s.CrawlIssueAt(ctx, "DEMO-1", srv.URL+"/browse/DEMO-1"); err != nil {
+		t.Fatalf("CrawlIssueAt: %v", err)
+	}
+
+	// Project now stored with the site URL: bare key resolves via the project.
+	if err := s.CrawlIssue(ctx, "DEMO-1"); err != nil {
+		t.Fatalf("bare key after project stored: %v", err)
+	}
+	if issueCalls != 2 {
+		t.Fatalf("issue fetches = %d, want 2", issueCalls)
 	}
 }

@@ -408,7 +408,7 @@ async function loadIssueContext() {
     }
 
     try {
-      const cmp = await api.compareIssue(info.issueKey);
+      const cmp = await api.compareIssue(info.issueKey, info.tabUrl);
       metaEl.textContent = formatIssueUpdatedMeta(cmp.live?.updated, cmp.stored?.updated);
       setIssueFormat(cmp.stored?.body_format);
       if (cmp.live?.summary) titleEl.textContent = cmp.live.summary;
@@ -440,7 +440,7 @@ async function loadIssueContext() {
   const btn = document.getElementById('btn-refresh-issue') as HTMLButtonElement;
   setControlEnabled(btn, false);
   try {
-    await api.refreshIssue(currentIssueInfo.issueKey);
+    await api.refreshIssue(currentIssueInfo.issueKey, currentIssueInfo.tabUrl);
     await loadIssueContext();
   } catch (error) {
     alert('Refresh failed: ' + (error as Error).message);
