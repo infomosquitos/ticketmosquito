@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -29,7 +31,8 @@ func NewIssueOpsHandler(db store.Store, sess *session.Store, scr *scraper.Scrape
 	return &IssueOpsHandler{db: db, sess: sess, scr: scr, cfg: cfg, log: log}
 }
 
-// Compare handles GET /api/issues/{key}/compare
+// Compare handles GET /api/issues/{key}/compare[?jira_url=...]
+// jira_url (any page on the Jira site) picks the session when several sites are captured.
 func (h *IssueOpsHandler) Compare(w http.ResponseWriter, r *http.Request) {
 	key := strings.TrimSpace(r.PathValue("key"))
 	if key == "" {
@@ -51,8 +54,9 @@ func (h *IssueOpsHandler) Compare(w http.ResponseWriter, r *http.Request) {
 		stored = nil
 	}
 
-	sess, siteURL, err := h.resolveSession(r.Context(), key, stored)
+	sess, siteURL, err := h.resolveSession(r.Context(), key, stored, r.URL.Query().Get("jira_url"))
 	if err != nil {
+		h.log.Warnw("issue compare: no session", "key", key, "error", err)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
 		return
 	}
@@ -66,6 +70,7 @@ func (h *IssueOpsHandler) Compare(w http.ResponseWriter, r *http.Request) {
 		if jira.IsUnauthorized(err) {
 			_ = h.sess.ClearValidationForURL(encKey, siteURL)
 		}
+		h.log.Warnw("issue compare: live fetch failed", "key", key, "site", siteURL, "error", err)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "failed to fetch live issue: " + err.Error()})
 		return
 	}
@@ -92,14 +97,23 @@ func (h *IssueOpsHandler) Compare(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// Refresh handles POST /api/issues/{key}/refresh
+// Refresh handles POST /api/issues/{key}/refresh with optional body {"jira_url": "..."}.
+// jira_url (any page on the Jira site) picks the session when several sites are captured.
 func (h *IssueOpsHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	key := strings.TrimSpace(r.PathValue("key"))
 	if key == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "issue key is required"})
 		return
 	}
-	if err := h.scr.CrawlIssue(r.Context(), key); err != nil {
+	var req struct {
+		JiraURL string `json:"jira_url"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body: " + err.Error()})
+		return
+	}
+	if err := h.scr.CrawlIssueAt(r.Context(), key, req.JiraURL); err != nil {
+		h.log.Errorw("issue refresh failed", "key", key, "jira_url", req.JiraURL, "error", err)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
@@ -117,11 +131,23 @@ func (h *IssueOpsHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *IssueOpsHandler) resolveSession(ctx context.Context, issueKey string, stored *store.Issue) (*session.Session, string, error) {
+func (h *IssueOpsHandler) resolveSession(ctx context.Context, issueKey string, stored *store.Issue, jiraURL string) (*session.Session, string, error) {
 	encKey := h.cfg.Session.EncryptionKey
+	if strings.TrimSpace(jiraURL) != "" {
+		if sess, err := h.sess.GetForURL(encKey, jiraURL); err == nil {
+			return sess, sess.SiteURL, nil
+		}
+	}
 	ref := issueKey
-	if stored != nil && stored.ProjectKey != "" {
-		if p, err := h.db.GetProjectByKey(ctx, stored.ProjectKey); err == nil && p.URL != "" {
+	projectKey := ""
+	if stored != nil {
+		projectKey = stored.ProjectKey
+	}
+	if projectKey == "" {
+		projectKey, _, _ = jira.ParseProjectRef(issueKey)
+	}
+	if projectKey != "" {
+		if p, err := h.db.GetProjectByKey(ctx, projectKey); err == nil && p.URL != "" {
 			ref = p.URL
 		}
 	}

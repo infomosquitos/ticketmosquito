@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/infomosquitos/ticketmosquito/pkg/logging"
@@ -19,6 +20,10 @@ const storeVersion = 2
 
 // ErrNoSessionForHost is returned when no session is stored for a hostname.
 var ErrNoSessionForHost = errors.New("no session stored for host")
+
+// ErrMultipleSessions is returned by Load when more than one site session is stored
+// and the caller did not say which Jira site to use.
+var ErrMultipleSessions = errors.New("multiple sessions stored")
 
 // Store persists encrypted multi-host sessions.
 type Store struct {
@@ -158,7 +163,16 @@ func (s *Store) Load(key string) (*Session, error) {
 			return sess, nil
 		}
 	}
-	return nil, fmt.Errorf("multiple sessions stored (%d); use GetForURL with a jira URL", len(blob.Sessions))
+	return nil, fmt.Errorf("%w (%d: %s)", ErrMultipleSessions, len(blob.Sessions), strings.Join(sortedHosts(blob), ", "))
+}
+
+func sortedHosts(blob *sessionBlob) []string {
+	hosts := make([]string, 0, len(blob.Sessions))
+	for h := range blob.Sessions {
+		hosts = append(hosts, h)
+	}
+	sort.Strings(hosts)
+	return hosts
 }
 
 // Delete clears the session file.

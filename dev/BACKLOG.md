@@ -128,3 +128,9 @@ Detail lives in `dev/tasks/<task-id>.md` when needed.
 - goal: SpaceMosquito-shaped 3-tab extension (Issue/Projects/Settings) for Jira, plus full crawl/compare/cron HTTP APIs.
 - done_when: See `dev/tasks/extension-three-tab-parity.md`.
 - notes: Backend projects/crawl/issue ops/cron + Chrome/Firefox 3-tab UI shipped.
+
+## fix-multi-session-issue-refresh
+- status: done
+- goal: Issue refresh/compare and bare-key crawls pick the right session when several Jira hosts are captured.
+- done_when: Refresh with 2 stored sessions succeeds via `jira_url` or stored project URL; tests cover it; failures logged.
+- notes: Was `HTTP 502 load session: multiple sessions stored (2)` from the extension Refresh button.

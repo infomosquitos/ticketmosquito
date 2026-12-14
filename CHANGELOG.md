@@ -4,6 +4,10 @@ All notable changes to this project. Format based on [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Fixed
+
+- Single-issue refresh/compare when multiple servers are configured.
+
 ## [0.2.1] - 2026-11-06
 
 ### Added

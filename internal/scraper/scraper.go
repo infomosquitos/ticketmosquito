@@ -56,7 +56,7 @@ func (s *Scraper) CrawlProject(ctx context.Context, projectRef string) (*Stats, 
 	if err != nil {
 		return nil, err
 	}
-	sess, siteURL, err := s.resolveSession(projectRef)
+	sess, siteURL, err := s.resolveSession(ctx, projectRef, projectKey)
 	if err != nil {
 		return nil, err
 	}
@@ -128,15 +128,26 @@ func (s *Scraper) CrawlProject(ctx context.Context, projectRef string) (*Stats, 
 }
 
 // CrawlIssue refreshes a single issue (always overwrites text; no updated skip).
-func (s *Scraper) CrawlIssue(ctx context.Context, issueKey string) error {
-	projectKey, key, err := jira.ParseProjectRef(issueKey)
+// issueRef is a bare key (PROJ-123) or a Jira browse URL.
+func (s *Scraper) CrawlIssue(ctx context.Context, issueRef string) error {
+	return s.CrawlIssueAt(ctx, issueRef, "")
+}
+
+// CrawlIssueAt is CrawlIssue with an optional Jira URL (any page on the site) that
+// selects which stored session to use when several Jira sites are captured.
+func (s *Scraper) CrawlIssueAt(ctx context.Context, issueRef, jiraURL string) error {
+	projectKey, key, err := jira.ParseProjectRef(issueRef)
 	if err != nil {
 		return err
 	}
 	if key == "" {
-		return fmt.Errorf("expected issue key like PROJ-123, got %q", issueKey)
+		return fmt.Errorf("expected issue key like PROJ-123, got %q", issueRef)
 	}
-	sess, siteURL, err := s.resolveSession(issueKey)
+	ref := issueRef
+	if strings.TrimSpace(jiraURL) != "" {
+		ref = jiraURL
+	}
+	sess, siteURL, err := s.resolveSession(ctx, ref, projectKey)
 	if err != nil {
 		return err
 	}
@@ -255,7 +266,9 @@ func (s *Scraper) fetchAndStore(ctx context.Context, client *jira.Client, projec
 	return nil
 }
 
-func (s *Scraper) resolveSession(ref string) (*session.Session, string, error) {
+// resolveSession picks the stored session for a crawl. Order: the host of ref when it
+// is a URL, then the host of the project's stored URL, then the only stored session.
+func (s *Scraper) resolveSession(ctx context.Context, ref, projectKey string) (*session.Session, string, error) {
 	if s.sessions == nil {
 		return nil, "", fmt.Errorf("session store not configured")
 	}
@@ -273,11 +286,33 @@ func (s *Scraper) resolveSession(ref string) (*session.Session, string, error) {
 		}
 	}
 
+	if projectKey != "" {
+		if p, err := s.db.GetProjectByKey(ctx, projectKey); err == nil && p.URL != "" {
+			sess, err := s.sessions.GetForURL(s.encKey, p.URL)
+			if err == nil {
+				return ensureFlavor(sess), sess.SiteURL, nil
+			}
+			if !errors.Is(err, session.ErrNoSessionForHost) {
+				return nil, "", err
+			}
+		}
+	}
+
 	sess, err := s.sessions.Load(s.encKey)
 	if err != nil {
+		if errors.Is(err, session.ErrMultipleSessions) {
+			return nil, "", fmt.Errorf("load session: %w; pass a Jira URL (e.g. https://jira.example.com/browse/%s) to choose the site", err, refExample(ref))
+		}
 		return nil, "", fmt.Errorf("load session: %w (capture a Jira session first)", err)
 	}
 	return ensureFlavor(sess), sess.SiteURL, nil
+}
+
+func refExample(ref string) string {
+	if ref == "" || strings.Contains(ref, "://") {
+		return "PROJ-123"
+	}
+	return ref
 }
 
 func ensureFlavor(sess *session.Session) *session.Session {
