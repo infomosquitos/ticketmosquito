@@ -4,9 +4,15 @@ All notable changes to this project. Format based on [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-14
+
 ### Fixed
 
 - Single-issue refresh/compare when multiple servers are configured.
+
+### Changed
+
+- Dependency bumps: modernc.org/sqlite 1.63.0, @types/chrome.
 
 ## [0.2.1] - 2026-11-06
 
